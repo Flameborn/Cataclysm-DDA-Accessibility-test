@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - balloon-accessibility-framework
+      - balloon-map-architecture-nov28-test
       - balloon-upstream
     paths:
       - 'src/**'
