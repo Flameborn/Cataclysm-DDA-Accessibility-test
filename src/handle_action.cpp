@@ -572,8 +572,8 @@ static std::string accessible_vehicle_corridor_scan( vehicle &veh, map &here,
     // The ray projects translation only; a turn can also swing the rear.
     std::set<point_abs_ms> corridor;
     tileray ray;
-    ray.init( round_to_multiple_of( normalize( veh.face.dir() + steer_offset ),
-                                    vehicles::steer_increment ) );
+    const units::angle projected_heading = veh.face.dir() + steer_offset;
+    ray.init( projected_heading );
     for( int step = 1; step <= 8; ++step ) {
         ray.advance( 1 );
         const point offset( ray.dx(), ray.dy() );
