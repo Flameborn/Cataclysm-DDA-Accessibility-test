@@ -17,7 +17,7 @@
 #include "accessibility.h"
 #include "avatar.h"
 #include "avatar_action.h"
-#include "activity_actor.h"
+#include "activity_actor_definitions.h"
 #include "cata_utility.h"
 #include "catacharset.h"
 #include "character.h"
