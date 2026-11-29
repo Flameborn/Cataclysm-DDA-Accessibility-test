@@ -575,8 +575,13 @@ void main_menu::load_char_templates()
 
     for( std::string path : get_files_from_path( ".template", PATH_INFO::templatedir(), false,
             true ) ) {
-        path.erase( path.find( ".template" ), std::string::npos );
+        // Keep ".template" within the preset name; strip only the final suffix.
         path.erase( 0, path.find_last_of( "\\/" ) + 1 );
+        const std::string suffix = ".template";
+        if( path.size() >= suffix.size() &&
+            path.compare( path.size() - suffix.size(), suffix.size(), suffix ) == 0 ) {
+            path.erase( path.size() - suffix.size() );
+        }
         templates.push_back( path );
     }
     std::sort( templates.begin(), templates.end(), localized_compare );
