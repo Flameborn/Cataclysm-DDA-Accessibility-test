@@ -565,88 +565,110 @@ static std::string accessible_vehicle_heading( const vehicle &veh )
 // steering increment in either direction, using the existing vehicle-width
 // corridor. This is a projection, not a collision simulation: it does not
 // account for the rear swinging around, skidding, or reversing.
+// A clearance report is not a physics prediction.  In particular, waiting for
+// the next vehicle move can collide with a wall beside a turning rear corner.
 static std::string accessible_vehicle_corridor_scan( vehicle &veh, map &here,
-        const Character &driver, const units::angle &steer_offset,
-        const std::string &label )
+        const Character &driver, const units::angle &projected_heading,
+        const std::string &label, const bool turning )
 {
     const std::set<tripoint_abs_ms> footprint = veh.get_points();
-    // Sweep every occupied vehicle tile, not merely the front bumper.
-    // This includes wide bodies, side-mounted parts and trailing sections.
-    // The ray projects translation only; a turn can also swing the rear.
-    std::set<point_abs_ms> corridor;
-    tileray ray;
-    const units::angle projected_heading = veh.face.dir() + steer_offset;
-    ray.init( projected_heading );
-    for( int step = 1; step <= 8; ++step ) {
-        ray.advance( 1 );
-        const point offset( ray.dx(), ray.dy() );
-        for( const tripoint_abs_ms &occupied : footprint ) {
-            corridor.emplace( occupied.xy() + offset );
-        }
+    std::set<point_abs_ms> occupied_now;
+    for( const tripoint_abs_ms &pt : footprint ) {
+        occupied_now.insert( pt.xy() );
     }
+    tileray ray( projected_heading );
+    point_rel_ms travel = point_rel_ms::zero;
     constexpr int max_report_distance = 8;
     int nearest = max_report_distance + 1;
     std::string nearest_name;
     const int z = driver.pos_bub().z();
 
-    for( const point_abs_ms &pos : corridor ) {
-        const tripoint_bub_ms tile{ here.get_bub( pos ), z };
-        if( !here.inbounds( tile ) || !here.pl_sees( tile, -1 ) ) {
-            continue;
-        }
-
-        int distance = max_report_distance + 1;
+    // dx/dy are *one step*, not the total displacement since ray creation.
+    // Scan the vehicle footprint at each cumulative position in travel order.
+    for( int step = 1; step <= max_report_distance; ++step ) {
+        ray.advance();
+        travel += point_rel_ms( ray.dx(), ray.dy() );
         for( const tripoint_abs_ms &occupied : footprint ) {
-            distance = std::min( distance, rl_dist( occupied.xy(), pos ) );
-        }
-        if( distance == 0 || distance > max_report_distance || distance >= nearest ) {
-            continue;
-        }
-
-        std::string obstacle;
-        if( const optional_vpart_position other = here.veh_at( tile ) ) {
-            if( &other->vehicle() != &veh ) {
-                obstacle = other->vehicle().name;
+            const point_abs_ms pos = occupied.xy() + travel;
+            if( occupied_now.count( pos ) ) {
+                continue;
+            }
+            const tripoint_bub_ms tile{ here.get_bub( pos ), z };
+            if( !here.inbounds( tile ) || !here.pl_sees( tile, -1 ) ) {
+                continue;
+            }
+            std::string obstacle;
+            if( const optional_vpart_position other = here.veh_at( tile ) ) {
+                if( &other->vehicle() != &veh ) {
+                    obstacle = other->vehicle().name;
+                }
+            }
+            if( obstacle.empty() && here.impassable_ter_furn( tile ) ) {
+                obstacle = here.has_furn( tile ) ? here.furnname( tile ) : here.tername( tile );
+            }
+            if( obstacle.empty() ) {
+                const Creature *critter = get_creature_tracker().creature_at( tile );
+                if( critter && critter != &driver && driver.sees( here, *critter ) ) {
+                    obstacle = critter->disp_name();
+                }
+            }
+            if( !obstacle.empty() && step < nearest ) {
+                nearest = step;
+                nearest_name = obstacle;
             }
         }
-        if( obstacle.empty() && here.impassable_ter_furn( tile ) ) {
-            obstacle = here.has_furn( tile ) ? here.furnname( tile ) : here.tername( tile );
-        }
-        if( obstacle.empty() ) {
-            const Creature *critter = get_creature_tracker().creature_at( tile );
-            if( critter && critter != &driver && driver.sees( here, *critter ) ) {
-                obstacle = critter->disp_name();
-            }
-        }
-        if( !obstacle.empty() ) {
-            nearest = distance;
-            nearest_name = obstacle;
+        if( nearest == 1 ) {
+            break;
         }
     }
 
     if( nearest_name.empty() ) {
-        return string_format( _( "%s: no visible obstruction within %d tiles." ),
+        return string_format( _( "%s: no visible obstacle found in the straight-line sweep over %d steps." ),
                               label, max_report_distance );
     }
-    return string_format( _( "%s: %s, approximately %d tiles away." ),
+    if( nearest == 1 ) {
+        return string_format( _( "WARNING. %s: %s overlaps the projected vehicle footprint on the next tile of travel. Collision is possible." ),
+                              label, nearest_name );
+    }
+    if( turning && nearest <= 2 ) {
+        return string_format( _( "CAUTION. %s: %s within %d projected movement steps. A turning corner may hit sooner." ),
+                              label, nearest_name, nearest );
+    }
+    return string_format( _( "%s: %s at approximately %d projected movement steps." ),
                           label, nearest_name, nearest );
 }
 
 static std::string accessible_vehicle_forward_scan( vehicle &veh, map &here,
         const Character &driver )
 {
-    if( veh.velocity < 0 ) {
-        return _( "Vehicle reversing. Forward and turn projections do not cover the reverse path." );
-    }
-
+    // Facing is not necessarily movement direction: skids and previously
+    // initiated turns can move the vehicle sideways.
+    const bool moving = veh.velocity != 0;
+    const units::angle travel_heading = moving ? veh.move.dir() : veh.face.dir();
+    const bool planned_turn = veh.turn_dir != veh.face.dir();
     std::string result = _( "Projected vehicle clearance." );
-    result += " " + accessible_vehicle_corridor_scan( veh, here, driver, 0_degrees,
-                        _( "Ahead" ) );
-    result += " " + accessible_vehicle_corridor_scan( veh, here, driver, -vehicles::steer_increment,
-                        _( "One steer left" ) );
-    result += " " + accessible_vehicle_corridor_scan( veh, here, driver, vehicles::steer_increment,
-                        _( "One steer right" ) );
-    result += " " + std::string( _( "Projections cannot predict skids, rear swing, or unseen hazards." ) );
+    if( moving ) {
+        result += " " + string_format( _( "Actual movement heading %s; vehicle facing %s." ),
+                                      vehicle_compass_heading( travel_heading ),
+                                      vehicle_compass_heading( veh.face.dir() ) );
+    } else {
+        result += " " + std::string( _( "Vehicle currently stationary. Scan assumes forward travel when it starts moving." ) );
+    }
+    if( veh.velocity < 0 ) {
+        result += " " + std::string( _( "Vehicle velocity is negative (reversing). Check movement heading; steering predictions are uncertain." ) );
+    }
+    result += " " + accessible_vehicle_corridor_scan( veh, here, driver, travel_heading,
+                         _( "Current travel direction" ), false );
+    result += " " + accessible_vehicle_corridor_scan( veh, here, driver,
+                         planned_turn ? veh.turn_dir : travel_heading,
+                         _( "Current steering target" ), planned_turn );
+    result += " " + accessible_vehicle_corridor_scan( veh, here, driver,
+                         veh.face.dir() - vehicles::steer_increment,
+                         _( "One steer left" ), true );
+    result += " " + accessible_vehicle_corridor_scan( veh, here, driver,
+                         veh.face.dir() + vehicles::steer_increment,
+                         _( "One steer right" ), true );
+    result += " " + std::string( _( "WARNING: These are straight-line footprint sweeps, not a rotation or collision simulation. Turning rear corners, skids, and hidden obstacles can still collide even if all sweeps look clear." ) );
     return result;
 }
 
