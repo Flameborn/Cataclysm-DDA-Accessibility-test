@@ -1532,7 +1532,7 @@ autodrive_result vehicle::do_autodrive( map &here, Character &driver )
             distance = std::min( distance,
                                  rl_dist( occupied.xy(), accessible_drive_destination.xy() ) );
         }
-        if( distance <= 3 && distance >= 2 ) {
+        if( distance <= 3 ) {
             stop_autodriving();
             stop( here );
             return autodrive_result::finished;
