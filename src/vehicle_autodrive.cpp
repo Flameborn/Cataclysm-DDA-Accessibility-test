@@ -1001,7 +1001,7 @@ void vehicle::autodrive_controller::precompute_data( map &here )
         const point direction = std::abs( delta.x() ) >= std::abs( delta.y() ) ?
                                 point( delta.x() >= 0 ? 1 : -1, 0 ) :
                                 point( 0, delta.y() >= 0 ? 1 : -1 );
-        next_omt = current_omt + tripoint_rel_omt{ direction, 0 };
+        next_omt = current_omt + tripoint_rel_omt{ direction.x, direction.y, 0 };
         next_next_omt = next_omt;
     } else {
         next_omt = driver.omt_path.back();
