@@ -932,7 +932,6 @@ void vehicle::autodrive_controller::compute_goal_zone()
         // Unlike overmap navigation, stop beside the selected tile.  Evaluate
         // the complete rotated vehicle footprint at every candidate position.
         const point target = driven_veh.accessible_drive_destination.xy().raw();
-        const int z = driven_veh.accessible_drive_destination.z();
         const point target_nav = data.nav_to_map.inverse().transform( target );
         data.goal_points[0] = target_nav;
         data.goal_points[1] = target_nav;
@@ -941,7 +940,7 @@ void vehicle::autodrive_controller::compute_goal_zone()
                 const point pos( x, y );
                 const point abs_pos = data.nav_to_map.transform( pos );
                 for( orientation dir : all_orientations() ) {
-                    const node_address addr{ x, y, dir };
+                    const node_address addr{ static_cast<int16_t>( x ), static_cast<int16_t>( y ), dir };
                     if( !data.valid_position( addr ) ) {
                         continue;
                     }
